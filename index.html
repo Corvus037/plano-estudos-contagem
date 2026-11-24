@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Plano de Estudos (62 Dias · 1h/dia) — Fiscal de Atividades Urbanas · Contagem/MG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Barra fixa superior com progresso ao vivo e atalhos rápidos -->
+  <nav class="topbar" aria-label="Barra de controle do plano">
+    <div class="topbar-brand">
+      <span class="brand-badge">CARGO 302 · CONTAGEM</span>
+      <span class="brand-title">Plano 62 Dias · 1h/dia</span>
+    </div>
+
+    <div class="topbar-progress" title="Progresso geral de dias pagos">
+      <div class="topbar-bar">
+        <div class="topbar-bar-fill" id="topbarBarFill"></div>
+      </div>
+      <span class="topbar-pct" id="topbarPct">0/62 (0%)</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-sm" id="btnOpenTimer" title="Abrir cronômetro do método 35/20/5">
+        ⏱ Cronômetro 35·20·5
+      </button>
+      <button type="button" class="btn btn-sm" id="btnOpenNotebook" title="Abrir todas as anotações do Caderno de Erros">
+        📒 Caderno de Erros (<span id="notesCountBadge">0</span>)
+      </button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- Cabeçalho Hero -->
+    <header class="grid">
+      <div class="span-9">
+        <h1>Plano de 62 dias para Fiscal de Atividades Urbanas em Contagem</h1>
+        <p class="deck">
+          Roteiro interativo de <strong>1 hora por dia</strong>, de segunda-feira <strong>23/11/2026</strong> até sábado <strong>23/01/2027</strong> (prova no domingo, <strong>24/01/2027</strong>), alinhado à <strong>Retificação nº 03 do Edital nº 01/2026 (IBGP)</strong> para o cargo <strong>302 — Fiscal de Atividades Urbanas</strong>. Marque cada sessão concluída para registrar o dia como <strong>pago</strong>.
+        </p>
+      </div>
+      <div class="span-3 hero-stat">
+        <div class="hero-num" id="heroPaidCount">0<span>/62 h</span></div>
+        <div class="hero-num-sub" id="heroPaidSub">62 sessões diárias (8 semanas cheias + 6 dias de reta final) cobrindo 100% do edital vigente.</div>
+      </div>
+    </header>
+
+    <!-- Painel de KPIs -->
+    <section class="kpi-strip" aria-label="Resumo do progresso">
+      <div class="kpi-card is-highlight">
+        <span class="kpi-label">Dias Pagos</span>
+        <span class="kpi-value" id="kpiPaid">0 / 62</span>
+        <span class="kpi-sub" id="kpiPaidPct">0% do edital cumprido</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Sequência Atual</span>
+        <span class="kpi-value" id="kpiStreak">0 dias</span>
+        <span class="kpi-sub" id="kpiStreakSub">Marque o D01 para iniciar</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Horas Restantes</span>
+        <span class="kpi-value" id="kpiRemaining">62 h</span>
+        <span class="kpi-sub">Ritmo planejado: 1h/dia</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Até a Prova (24/01/2027)</span>
+        <span class="kpi-value" id="kpiCountdown">-- dias</span>
+        <span class="kpi-sub">Domingo · Banca IBGP</span>
+      </div>
+    </section>
+
+    <!-- Cartão de Destaque: Sessão de Hoje / Próxima Sessão -->
+    <section class="focus-card" id="focusCard" aria-label="Sessão recomendada">
+      <div class="focus-content">
+        <div class="focus-meta">
+          <span class="focus-eyebrow" id="focusEyebrow">Sessão de Hoje</span>
+          <span class="focus-day-tag" id="focusDayTag">D01 · 23/11 Seg</span>
+          <span class="focus-disc-pill" id="focusDiscPill">Específicos</span>
+        </div>
+        <p class="focus-topic" id="focusTopic">Carregando sessão...</p>
+      </div>
+      <div class="focus-actions">
+        <button type="button" class="btn btn-paid" id="btnFocusTogglePaid">✓ Marcar dia como pago</button>
+        <button type="button" class="btn btn-secondary-dark" id="btnFocusTimer">⏱ Iniciar 1h (35·20·5)</button>
+        <button type="button" class="btn btn-secondary-dark" id="btnFocusJump">Ir para o dia ↓</button>
+      </div>
+    </section>
+
+    <!-- Atalhos de Navegação -->
+    <nav class="toc" aria-label="Atalhos do plano">
+      <a href="#cronograma">Cronograma Interativo (62 dias)</a>
+      <a href="#mapa-dias">Grade Visual dos 62 Dias</a>
+      <a href="#alocacao">Progresso por Disciplina</a>
+      <a href="#alertas">Revogados na Retif. 03 e Método 35·20·5</a>
+      <a href="#leis">Mapa das 11 Leis Específicas</a>
+    </nav>
+
+    <!-- GRADE VISUAL DOS 62 DIAS -->
+    <section id="mapa-dias" class="sec">
+      <div class="sec-header">
+        <div>
+          <h2>Painel visual dos 62 dias</h2>
+          <p class="measure">Cada quadradinho representa 1 hora do seu plano. Clique em qualquer dia para ir direto a ele na lista abaixo e marcar como pago.</p>
+        </div>
+      </div>
+      <div class="heatmap-wrap">
+        <div class="heatmap-header">
+          <span class="heatmap-title">Mapa D01 → D62</span>
+          <div class="heatmap-legend">
+            <span class="legend-item"><span class="legend-dot" style="background:#059669;"></span> Dia pago</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#FFFFFF; border:1px solid #CBD5E1;"></span> Pendente</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#FFFFFF; border:2px solid #1D4ED8;"></span> Hoje</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#F59E0B; border-radius:50%; width:8px; height:8px;"></span> Com anotação</span>
+          </div>
+        </div>
+        <div class="heatmap-grid" id="heatmapGrid"></div>
+      </div>
+    </section>
+
+    <!-- CRONOGRAMA INTERATIVO -->
+    <section id="cronograma" class="sec">
+      <div class="sec-header">
+        <div>
+          <h2>Cronograma diário — marque os dias pagos</h2>
+          <p class="measure">Clique na caixinha à esquerda ou no botão <strong>Marcar pago</strong> de qualquer dia para registrar imediatamente que a meta daquele dia está paga. Tudo fica salvo automaticamente neste navegador.</p>
+        </div>
+        <div class="filter-group">
+          <button type="button" class="btn btn-sm" id="btnExpandAll">Expandir semanas</button>
+          <button type="button" class="btn btn-sm" id="btnCollapseAll">Recolher semanas</button>
+        </div>
+      </div>
+
+      <!-- Barra de Filtros -->
+      <div class="filter-toolbar" role="region" aria-label="Filtros do cronograma">
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">🔎</span>
+          <input type="search" id="searchInput" placeholder="Buscar por lei, tema ou data (ex.: LC 394, Atlas, crase, 23/11)...">
+        </div>
+
+        <div class="filter-group" id="statusFilterGroup" role="group" aria-label="Filtrar por status">
+          <button type="button" class="pill-btn is-active" data-status="all">Todos</button>
+          <button type="button" class="pill-btn" data-status="pending">Pendentes</button>
+          <button type="button" class="pill-btn" data-status="paid">Pagos ✓</button>
+        </div>
+
+        <select id="disciplineFilter" class="filter-select" aria-label="Filtrar por disciplina">
+          <option value="all">Todas as matérias</option>
+          <option value="esp">Conhecimentos Específicos (28h)</option>
+          <option value="por">Língua Portuguesa (10h)</option>
+          <option value="rlm">Raciocínio Lógico (10h)</option>
+          <option value="inf">Noções de Informática (6h)</option>
+          <option value="cgm">Conh. Gerais de Contagem (5h)</option>
+          <option value="sim">Simulados e Revisão (3h)</option>
+        </select>
+
+        <select id="phaseFilter" class="filter-select" aria-label="Filtrar por fase">
+          <option value="all">Fase 1 e Fase 2</option>
+          <option value="1">Fase 1 · Dias 1 a 35</option>
+          <option value="2">Fase 2 · Dias 36 a 62</option>
+        </select>
+
+        <span class="filter-count" id="filterCount">62 dias exibidos</span>
+      </div>
+
+      <!-- Container dinâmico das fases e semanas -->
+      <div id="scheduleContainer"></div>
+    </section>
+
+    <!-- DISTRIBUIÇÃO E PROGRESSO DAS 62 HORAS -->
+    <section id="alocacao" class="sec">
+      <h2>Distribuição das 62 horas por disciplina (ao vivo)</h2>
+      <p class="measure">
+        O plano concentra <strong>45,2% das horas (28h)</strong> na legislação urbanística, ambiental e rotinas de fiscalização, reserva <strong>32,3% (20h)</strong> para Português e Raciocínio Lógico, e usa <strong>11h</strong> de forma cirúrgica para Informática e Conhecimentos Gerais de Contagem. As barras abaixo preenchem conforme você marca seus dias pagos.
+      </p>
+      <div class="disc-chart" id="disciplineChart"></div>
+    </section>
+  </main>
+
+  <!-- FAIXA ESCURA: ALERTAS DA RETIFICAÇÃO 03 + MÉTODO 35/20/5 -->
+  <section id="alertas" class="full-bleed">
+    <div class="full-bleed-inner grid">
+      <div class="span-6">
+        <h2>O que NÃO estudar: itens revogados na Retificação nº 03</h2>
+        <div class="rule-alert">
+          <p>Na página 2 do Anexo IV (Retificação nº 03), o bloco de <strong>Legislações Municipais</strong> dentro de <em>Conhecimentos Gerais do Município</em> está riscado e marcado como <strong>(Revogado)</strong>. Não gaste nenhuma das suas 62 horas com:</p>
+          <ul class="clean">
+            <li><strong>Lei Orgânica do Município de Contagem/MG</strong> (revogada do edital);</li>
+            <li><strong>Estatuto dos Servidores Públicos (Lei Municipal nº 2.160/1990)</strong> (revogado);</li>
+            <li><strong>Plano de Cargos, Carreira e Salários (Lei Municipal nº 105/2011)</strong> (revogado).</li>
+          </ul>
+        </div>
+        <p style="margin-top:14px;">Em <strong>Conhecimentos Gerais do Município</strong>, mantenha o foco estrito no <strong>Atlas de Contagem</strong> (história, geografia, símbolos, regionais, patrimônio) e em <strong>atualidades, cidadania e realidade socioambiental</strong> do município.</p>
+      </div>
+
+      <div class="span-6">
+        <h3>Como render ao máximo em exatos 60 minutos por dia (Regra 35 · 20 · 5)</h3>
+        <ul class="clean">
+          <li><strong>35 minutos — Estudo ativo do tópico do dia:</strong> lei seca grifada (nos dias de Específicos), leitura direta do resumo ou resolução guiada de conceitos (em Português/RLM/Informática). Sem copiar cadernos inteiros.</li>
+          <li><strong>20 minutos — Questões da banca IBGP (ou similares de nível médio):</strong> resolva 10 a 15 questões do tema estudado. Para leis municipais muito novas (2025/2026) que ainda não têm questões prontas, transforme artigos de prazos, competências e penalidades em perguntas rápidas de Certo/Errado.</li>
+          <li><strong>5 minutos — Caderno de Erros:</strong> anote em 2 ou 3 linhas apenas o que você errou ou o prazo/conceito que confundiu. Use o botão <em>+ Nota</em> em cada dia do cronograma para guardar direto aqui no site!</li>
+        </ul>
+        <p style="margin-top:12px;"><strong>Feriados planejados:</strong> 25/12 (Natal) e 01/01 (Ano Novo) foram deixados como sessões leves de revisão do Caderno de Erros e flashcards, fáceis de encaixar ou adiantar na véspera sem atrasar a matéria nova.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAPA DAS 11 LEIS ESPECÍFICAS + BACKUP -->
+  <div class="container" style="padding-top: 0;">
+    <section id="leis" class="sec">
+      <h2>Mapa do núcleo duro: as 11 leis e decretos de Conhecimentos Específicos</h2>
+      <p class="measure">Atenção à data das normas municipais de Contagem: o edital cobra a <strong>nova legislação urbanística de novembro de 2025 e janeiro de 2026</strong>. O progresso de cada diploma atualiza automaticamente conforme você paga os dias correspondentes.</p>
+
+      <div class="table-wrap" style="margin-top: 16px;">
+        <table class="laws-table">
+          <thead>
+            <tr>
+              <th>Esfera / Bloco</th>
+              <th>Diploma Legal</th>
+              <th>Foco principal para Fiscal de Atividades Urbanas</th>
+              <th>Status no Plano</th>
+            </tr>
+          </thead>
+          <tbody id="lawsTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Rodapé com Backup / Restauração -->
+    <footer class="footer-bar">
+      <div class="footer-note">
+        <strong>Salvamento automático local:</strong> seus dias pagos e anotações ficam salvos neste navegador (<code>localStorage</code>). Faça backup se quiser levar para outro dispositivo.
+      </div>
+      <div class="footer-actions">
+        <button type="button" class="btn btn-sm" id="btnExportBackup">⬇ Exportar backup (.json)</button>
+        <label class="btn btn-sm" for="importBackupInput" style="margin:0;">⬆ Importar backup</label>
+        <input type="file" id="importBackupInput" accept="application/json" style="display:none;">
+        <button type="button" class="btn btn-sm btn-danger" id="btnResetProgress">↺ Zerar marcações</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MODAL: CRONÔMETRO 35 · 20 · 5 -->
+  <div class="modal-backdrop" id="timerModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="timerModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="timerModalTitle">Cronômetro de 1h — Regra 35 · 20 · 5</h3>
+        <button type="button" class="modal-close" data-close-modal="timerModal" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="timerContextDay" style="font-size:0.86rem; color: var(--accent-text); font-weight:600; margin-bottom:14px;"></p>
+
+        <div class="timer-stages">
+          <button type="button" class="timer-stage-btn is-active" data-stage="0">
+            <strong>35 min</strong>
+            <span>1. Estudo ativo</span>
+          </button>
+          <button type="button" class="timer-stage-btn" data-stage="1">
+            <strong>20 min</strong>
+            <span>2. Questões IBGP</span>
+          </button>
+          <button type="button" class="timer-stage-btn" data-stage="2">
+            <strong>05 min</strong>
+            <span>3. Caderno de Erros</span>
+          </button>
+        </div>
+
+        <div class="timer-clock" id="timerDisplay">35:00</div>
+        <div class="timer-desc" id="timerStageDesc">Etapa 1: Lei seca grifada, resumo ou teoria objetiva.</div>
+
+        <div class="timer-controls">
+          <button type="button" class="btn btn-primary" id="btnTimerStartPause">▶ Iniciar</button>
+          <button type="button" class="btn" id="btnTimerReset">↺ Reiniciar etapa</button>
+          <button type="button" class="btn" id="btnTimerNext">Avançar etapa →</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-paid" id="btnTimerMarkPaid">✓ Concluir e marcar dia como pago</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ANOTAÇÃO / CADERNO DE ERROS DO DIA -->
+  <div class="modal-backdrop" id="noteModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="noteModalTitle">Anotação / Caderno de Erros</h3>
+        <button type="button" class="modal-close" data-close-modal="noteModal" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="noteModalSubtitle" style="font-size:0.86rem; margin-bottom:12px;"></p>
+        <textarea id="noteTextarea" class="note-textarea" placeholder="Anote em 2 ou 3 linhas o que errou nas questões, artigos com prazos importantes ou pontos para revisar no domingo..."></textarea>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger btn-sm" id="btnDeleteNote" style="margin-right:auto;">Apagar nota</button>
+        <button type="button" class="btn" data-close-modal="noteModal">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="btnSaveNote">Salvar nota</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CADERNO DE ERROS CONSOLIDADO -->
+  <div class="modal-backdrop" id="notebookModal" aria-hidden="true">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="notebookModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="notebookModalTitle">📒 Meu Caderno de Erros e Revisões</h3>
+        <button type="button" class="modal-close" data-close-modal="notebookModal" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="notebookList" class="notebook-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="notebookModal">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast de Confirmação -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
