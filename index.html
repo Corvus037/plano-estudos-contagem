@@ -26,11 +26,14 @@
     </div>
 
     <div class="topbar-actions">
+      <button type="button" class="btn btn-sm btn-primary" id="btnOpenBookmark" title="Informar em qual página do PDF você parou">
+        📍 Parei na pág. <span id="topbarPageBadge">0</span>
+      </button>
       <button type="button" class="btn btn-sm" id="btnOpenTimer" title="Abrir cronômetro do método 35/20/5">
         ⏱ Cronômetro 35·20·5
       </button>
       <button type="button" class="btn btn-sm" id="btnOpenNotebook" title="Abrir todas as anotações e resumos">
-        📒 Caderno de Notas (<span id="notesCountBadge">0</span>)
+        📒 Notas (<span id="notesCountBadge">0</span>)
       </button>
     </div>
   </nav>
@@ -86,9 +89,29 @@
       </div>
       <div class="focus-actions">
         <button type="button" class="btn btn-paid" id="btnFocusTogglePaid">✓ Marcar dia como pago</button>
+        <button type="button" class="btn btn-secondary-dark" id="btnFocusBookmark">📍 Colocar página onde parei</button>
         <button type="button" class="btn btn-secondary-dark" id="btnFocusTimer">⏱ Iniciar sessão</button>
-        <button type="button" class="btn btn-secondary-dark" id="btnFocusJump">Ir para o dia ↓</button>
       </div>
+    </section>
+
+    <!-- Barra: Onde parei no PDF (Atualização rápida por número de página) -->
+    <section class="bookmark-bar" aria-label="Registrar em qual página do PDF você parou">
+      <div class="bookmark-left">
+        <span class="strategy-label">📍 Marcador de página do PDF</span>
+        <div class="bookmark-status-line">
+          <span class="bookmark-desc" id="bookmarkSummary">Informe a página em que você parou para salvar e marcar automaticamente todos os dias concluídos.</span>
+          <span class="pace-badge" id="paceStatusBadge">Começando hoje</span>
+        </div>
+      </div>
+      <form class="bookmark-form" id="inlineBookmarkForm">
+        <label for="inlinePageInput" class="sr-only">Página em que parou</label>
+        <div class="page-input-wrap">
+          <span class="page-input-prefix">Pág.</span>
+          <input type="number" id="inlinePageInput" min="0" max="204" inputmode="numeric" placeholder="0" aria-label="Número da página em que parou (0 a 204)">
+          <span class="page-input-suffix">/ 204</span>
+        </div>
+        <button type="submit" class="btn btn-primary">Salvar página</button>
+      </form>
     </section>
 
     <!-- Seletor de Estratégia de Divisão do PDF -->
@@ -319,6 +342,42 @@
       <div class="modal-footer">
         <button type="button" class="btn" data-close-modal="notebookModal">Fechar</button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MARCAR PÁGINA ONDE PAREI -->
+  <div class="modal-backdrop" id="bookmarkModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="bookmarkModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="bookmarkModalTitle">📍 Em qual página do PDF você parou?</h3>
+        <button type="button" class="modal-close" data-close-modal="bookmarkModal" aria-label="Fechar">&times;</button>
+      </div>
+      <form id="modalBookmarkForm">
+        <div class="modal-body">
+          <p style="font-size:0.9rem; margin-bottom:14px;">
+            Digite a última página que você concluiu (de <strong>0</strong> a <strong>204</strong>). O site salva onde você parou, marca automaticamente como <strong>pagos</strong> todos os dias já concluídos e mostra o quanto você está adiantado ou se está em dia.
+          </p>
+          <div class="modal-page-row">
+            <div class="page-input-wrap page-input-lg">
+              <span class="page-input-prefix">Página</span>
+              <input type="number" id="modalPageInput" min="0" max="204" inputmode="numeric" placeholder="0" required>
+              <span class="page-input-suffix">/ 204</span>
+            </div>
+            <div class="quick-bump-group">
+              <button type="button" class="btn btn-sm" data-bump="1">+1 pág</button>
+              <button type="button" class="btn btn-sm" data-bump="3">+3 págs</button>
+              <button type="button" class="btn btn-sm" data-bump="4">+4 págs</button>
+            </div>
+          </div>
+          <div class="bookmark-preview-box" id="bookmarkPreviewBox">
+            Digite uma página para ver quantos dias serão marcados como concluídos.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="bookmarkModal">Cancelar</button>
+          <button type="submit" class="btn btn-paid">✓ Salvar e atualizar dias</button>
+        </div>
+      </form>
     </div>
   </div>
 

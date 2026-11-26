@@ -33,6 +33,13 @@
     intervalId: null
   };
 
+  function clampPage(val) {
+    const num = parseInt(val, 10);
+    if (Number.isNaN(num) || num < 0) return 0;
+    if (num > PLAN_CONFIG.defaultTotalPages) return PLAN_CONFIG.defaultTotalPages;
+    return num;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -40,6 +47,7 @@
         const parsed = JSON.parse(raw);
         return {
           mode: parsed.mode === 'with-review' ? 'with-review' : 'constant',
+          currentPage: clampPage(parsed.currentPage || 0),
           paid: parsed.paid && typeof parsed.paid === 'object' ? parsed.paid : {},
           notes: parsed.notes && typeof parsed.notes === 'object' ? parsed.notes : {}
         };
@@ -47,7 +55,7 @@
     } catch (e) {
       console.warn('Erro ao ler localStorage:', e);
     }
-    return { mode: 'constant', paid: {}, notes: {} };
+    return { mode: 'constant', currentPage: 0, paid: {}, notes: {} };
   }
 
   function saveState() {
@@ -91,14 +99,168 @@
     return Boolean(state.paid[dayId]);
   }
 
+  // Verifica se o usuário parou no meio deste dia (página atual dentro do intervalo sem fechar o dia)
+  function isDayPartiallyRead(day) {
+    if (day.isReview || isDayPaid(day.id)) return false;
+    return state.currentPage >= day.startPage && state.currentPage < day.endPage;
+  }
+
+  // Calcula o total real de páginas lidas (dias pagos + eventual progresso parcial do marcador)
   function computePagesRead() {
     let sum = 0;
     for (const day of plan.days) {
-      if (isDayPaid(day.id) && !day.isReview) {
+      if (day.isReview) continue;
+      if (isDayPaid(day.id)) {
         sum += day.pageCount;
+      } else if (isDayPartiallyRead(day)) {
+        sum += (state.currentPage - day.startPage + 1);
       }
     }
-    return sum;
+    return Math.min(plan.totalPages, Math.max(sum, state.currentPage));
+  }
+
+  // Sincroniza state.currentPage a partir dos dias pagos (quando usuário marca/desmarca manualmente)
+  function syncCurrentPageFromPaidDays() {
+    let highestContiguous = 0;
+    let highestAny = 0;
+    let contiguousBroken = false;
+    for (const day of plan.days) {
+      if (day.isReview) continue;
+      if (isDayPaid(day.id)) {
+        highestAny = Math.max(highestAny, day.endPage);
+        if (!contiguousBroken) {
+          highestContiguous = day.endPage;
+        }
+      } else {
+        contiguousBroken = true;
+      }
+    }
+    state.currentPage = highestContiguous > 0 ? highestContiguous : highestAny;
+  }
+
+  // Aplica a página informada pelo usuário ("Parei na página X") e marca/atualiza todos os dias concluídos
+  function applyStoppedPage(rawPage, silent = false) {
+    const page = clampPage(rawPage);
+    const nowIso = new Date().toISOString();
+    state.currentPage = page;
+
+    let completedDays = 0;
+    let partialDay = null;
+
+    for (const day of plan.days) {
+      if (day.isReview) continue;
+      if (page >= day.endPage) {
+        if (!state.paid[day.id]) {
+          state.paid[day.id] = nowIso;
+        }
+        completedDays += 1;
+      } else {
+        delete state.paid[day.id];
+        if (page >= day.startPage && page < day.endPage) {
+          partialDay = day;
+        }
+      }
+    }
+
+    saveState();
+    renderAll();
+
+    if (!silent) {
+      if (page === 0) {
+        showToast('Marcador zerado (página 0).');
+      } else if (page >= plan.totalPages) {
+        showToast(`🎉 Página ${plan.totalPages}/${plan.totalPages} salva! Todos os ${completedDays} dias de leitura foram pagos!`, true);
+      } else if (partialDay) {
+        const left = partialDay.endPage - page;
+        showToast(
+          `✓ Salvo na pág. ${page}! ${completedDays} ${completedDays === 1 ? 'dia pago' : 'dias pagos'} e faltam ${left} ${left === 1 ? 'pág' : 'págs'} em ${partialDay.id}.`,
+          true
+        );
+      } else {
+        showToast(
+          `✓ Salvo na pág. ${page}! ${completedDays} ${completedDays === 1 ? 'dia marcado' : 'dias marcados'} como concluído.`,
+          true
+        );
+      }
+    }
+  }
+
+  // Calcula status de avanço (Adiantado / Em dia / Atrasado) em relação à data de hoje
+  function computePaceStatus(pagesRead, paidReadingDaysCount) {
+    const todayISO = getLocalTodayISO();
+    const readingDays = plan.days.filter(d => !d.isReview);
+
+    if (pagesRead >= plan.totalPages) {
+      return {
+        kind: 'ahead',
+        badge: '🎉 PDF 100% concluído!',
+        summary: `Você já leu todas as ${plan.totalPages} páginas (${paidReadingDaysCount} dias de leitura pagos).`
+      };
+    }
+
+    // Encontrar qual dia corresponde a hoje (ou antes do início / depois do fim)
+    const todayIdx = readingDays.findIndex(d => d.date === todayISO);
+    const firstDate = readingDays[0].date;
+    const lastDate = readingDays[readingDays.length - 1].date;
+
+    if (todayISO < firstDate) {
+      return {
+        kind: pagesRead > 0 ? 'ahead' : 'neutral',
+        badge: pagesRead > 0 ? `🚀 +${pagesRead} págs adiantado` : 'Pronto para começar em 26/11',
+        summary: pagesRead > 0
+          ? `Você parou na página ${pagesRead} (${paidReadingDaysCount} dias já pagos antes mesmo da largada!).`
+          : 'Digite abaixo em qual página você parou para marcar seus dias concluídos automaticamente.'
+      };
+    }
+
+    const expectedDay = todayIdx >= 0
+      ? readingDays[todayIdx]
+      : (todayISO > lastDate ? readingDays[readingDays.length - 1] : readingDays[0]);
+    const expectedDayNumber = todayIdx >= 0 ? todayIdx + 1 : readingDays.length;
+    const prevExpectedPages = todayIdx > 0 ? readingDays[todayIdx - 1].cumulativePage : 0;
+    const targetTodayPages = expectedDay.cumulativePage;
+
+    const diffPages = pagesRead - targetTodayPages;
+    const diffDays = paidReadingDaysCount - expectedDayNumber;
+
+    if (diffPages > 0) {
+      const aheadDaysText = diffDays > 0
+        ? ` · ${diffDays} ${diffDays === 1 ? 'dia adiantado' : 'dias adiantados'}`
+        : '';
+      return {
+        kind: 'ahead',
+        badge: `🚀 +${diffPages} págs adiantado${aheadDaysText}`,
+        summary: `Parou na página ${pagesRead}/${plan.totalPages} (${paidReadingDaysCount} dias concluídos — acima da meta de hoje, pág. ${targetTodayPages}).`
+      };
+    }
+
+    if (diffPages === 0) {
+      return {
+        kind: 'ontrack',
+        badge: '✓ Em dia com o plano!',
+        summary: `Parou na página ${pagesRead}/${plan.totalPages} (${paidReadingDaysCount} dias concluídos). Meta de hoje batida!`
+      };
+    }
+
+    // pagesRead < targetTodayPages
+    if (pagesRead >= prevExpectedPages) {
+      const leftToday = targetTodayPages - pagesRead;
+      return {
+        kind: 'neutral',
+        badge: `📖 Faltam ${leftToday} ${leftToday === 1 ? 'pág' : 'págs'} p/ meta de hoje`,
+        summary: pagesRead === 0
+          ? `Meta de hoje (${expectedDay.displayDate}): ler até a página ${targetTodayPages}.`
+          : `Parou na página ${pagesRead}/${plan.totalPages} (${paidReadingDaysCount} ${paidReadingDaysCount === 1 ? 'dia concluído' : 'dias concluídos'}). Leia até a pág. ${targetTodayPages} hoje.`
+      };
+    }
+
+    const behindPages = prevExpectedPages - pagesRead;
+    const behindDays = Math.max(1, (expectedDayNumber - 1) - paidReadingDaysCount);
+    return {
+      kind: 'behind',
+      badge: `⚠️ ${behindPages} págs atrás (${behindDays} ${behindDays === 1 ? 'dia' : 'dias'})`,
+      summary: `Parou na página ${pagesRead}/${plan.totalPages} (${paidReadingDaysCount} dias concluídos). Veja o ritmo atualizado no painel para alcançar o cronograma.`
+    };
   }
 
   function computeStreak() {
@@ -120,18 +282,18 @@
 
   function getFocusDay() {
     const todayISO = getLocalTodayISO();
+    const firstPending = plan.days.find(d => !isDayPaid(d.id));
+    if (!firstPending) {
+      return { day: plan.days[plan.days.length - 1], mode: 'all-done' };
+    }
     const todayEntry = plan.days.find(d => d.date === todayISO);
-    if (todayEntry && !isDayPaid(todayEntry.id)) {
+    if (todayEntry && todayEntry.id === firstPending.id) {
       return { day: todayEntry, mode: 'today' };
     }
-    const firstPending = plan.days.find(d => !isDayPaid(d.id));
-    if (firstPending) {
-      return {
-        day: firstPending,
-        mode: todayEntry && isDayPaid(todayEntry.id) ? 'today-done-next' : 'next'
-      };
+    if (todayEntry && isDayPaid(todayEntry.id)) {
+      return { day: firstPending, mode: 'today-done-next' };
     }
-    return { day: plan.days[plan.days.length - 1], mode: 'all-done' };
+    return { day: firstPending, mode: 'next' };
   }
 
   function formatDayTargetText(day) {
@@ -158,7 +320,7 @@
     clearTimeout(toastTimeout);
     toastTimeout = setTimeout(() => {
       el.classList.remove('is-visible');
-    }, 2800);
+    }, 3200);
   }
 
   function toggleDayPaid(dayId) {
@@ -171,11 +333,17 @@
 
     if (state.paid[dayId]) {
       delete state.paid[dayId];
+      if (!day.isReview) {
+        syncCurrentPageFromPaidDays();
+      }
       saveState();
       renderAll();
       showToast(`${tag} voltou para pendente.`);
     } else {
       state.paid[dayId] = new Date().toISOString();
+      if (!day.isReview && day.endPage > state.currentPage) {
+        state.currentPage = day.endPage;
+      }
       saveState();
       renderAll();
       showToast(`✓ ${tag} tá pago!`, true);
@@ -187,9 +355,14 @@
     if (state.mode === newMode) return;
     state.mode = newMode;
     plan = generatePdfPlan(PLAN_CONFIG.defaultTotalPages, state.mode);
-    saveState();
+    // Resincroniza dias pagos de leitura com base na página atual salva
+    if (state.currentPage > 0) {
+      applyStoppedPage(state.currentPage, true);
+    } else {
+      saveState();
+      renderAll();
+    }
     populateWeekFilter();
-    renderAll();
     showToast(
       newMode === 'with-review'
         ? 'Modo alterado: PDF termina em 18/01 + 5 dias de revisão final.'
@@ -212,6 +385,7 @@
   function renderAll() {
     renderHeaderAndKPIs();
     renderFocusCard();
+    renderBookmarkBar();
     renderStrategyBar();
     renderHeatmap();
     renderSchedule();
@@ -232,6 +406,7 @@
     // Topbar
     document.getElementById('topbarBarFill').style.width = `${pagesPct}%`;
     document.getElementById('topbarPct').textContent = `${pagesRead}/${totalPages} págs (${pagesPct}%)`;
+    document.getElementById('topbarPageBadge').textContent = String(pagesRead);
 
     // Notes badge
     const notesCount = Object.values(state.notes).filter(v => v && v.trim().length > 0).length;
@@ -285,6 +460,26 @@
     }
   }
 
+  function renderBookmarkBar() {
+    const pagesRead = computePagesRead();
+    const paidReadingDaysCount = plan.days.filter(d => !d.isReview && isDayPaid(d.id)).length;
+    const pace = computePaceStatus(pagesRead, paidReadingDaysCount);
+
+    const input = document.getElementById('inlinePageInput');
+    if (document.activeElement !== input) {
+      input.value = pagesRead > 0 ? String(pagesRead) : '';
+    }
+
+    document.getElementById('bookmarkSummary').textContent = pace.summary;
+
+    const badge = document.getElementById('paceStatusBadge');
+    badge.textContent = pace.badge;
+    badge.className = 'pace-badge' +
+      (pace.kind === 'ahead' ? ' is-ahead' :
+       pace.kind === 'ontrack' ? ' is-ontrack' :
+       pace.kind === 'behind' ? ' is-behind' : '');
+  }
+
   function renderFocusCard() {
     const card = document.getElementById('focusCard');
     const eyebrow = document.getElementById('focusEyebrow');
@@ -292,8 +487,8 @@
     const countPill = document.getElementById('focusCountPill');
     const topic = document.getElementById('focusTopic');
     const btnPaid = document.getElementById('btnFocusTogglePaid');
+    const btnBookmark = document.getElementById('btnFocusBookmark');
     const btnTimer = document.getElementById('btnFocusTimer');
-    const btnJump = document.getElementById('btnFocusJump');
 
     const focus = getFocusDay();
     const { day, mode } = focus;
@@ -308,14 +503,15 @@
       topic.innerHTML = '<strong>Excelente trabalho!</strong> Você fechou todas as 204 páginas do PDF no prazo. Use o Caderno de Notas para revisar os pontos-chave até a prova.';
       btnPaid.style.display = 'none';
       btnTimer.style.display = 'none';
-      btnJump.textContent = 'Ver cronograma ↓';
-      btnJump.onclick = () => document.getElementById('cronograma').scrollIntoView({ behavior: 'smooth' });
+      btnBookmark.textContent = '📍 Ajustar página';
+      btnBookmark.onclick = openBookmarkModal;
       return;
     }
 
     btnPaid.style.display = '';
     btnTimer.style.display = '';
-    btnJump.textContent = 'Ir para o dia ↓';
+    btnBookmark.textContent = '📍 Colocar página onde parei';
+    btnBookmark.onclick = openBookmarkModal;
 
     if (mode === 'today') {
       eyebrow.textContent = 'Meta de Hoje';
@@ -330,6 +526,10 @@
 
     if (day.isReview) {
       topic.innerHTML = `<strong>${day.reviewLabel}</strong>`;
+    } else if (isDayPartiallyRead(day)) {
+      const nextP = state.currentPage + 1;
+      const left = day.endPage - state.currentPage;
+      topic.innerHTML = `Você parou na <strong>página ${state.currentPage}</strong> — continue da <strong>página ${nextP} até a ${day.endPage}</strong> (faltam ${left} ${left === 1 ? 'página' : 'páginas'} para pagar este dia).`;
     } else {
       topic.innerHTML = `<strong>Páginas ${day.startPage} a ${day.endPage}</strong> do PDF (${day.pageCount} páginas) — ao concluir, você chega na página <strong>${day.cumulativePage} de ${plan.totalPages}</strong> (${day.cumulativePct}%).`;
     }
@@ -338,7 +538,6 @@
     btnPaid.textContent = paid ? '✓ Dia pago (desfazer)' : '✓ Marcar dia como pago';
     btnPaid.onclick = () => toggleDayPaid(day.id);
     btnTimer.onclick = () => openTimerModal(day.id);
-    btnJump.onclick = () => jumpToDay(day.id);
   }
 
   function renderStrategyBar() {
@@ -361,6 +560,7 @@
 
     for (const day of plan.days) {
       const paid = isDayPaid(day.id);
+      const partial = isDayPartiallyRead(day);
       const isToday = day.date === todayISO;
       const hasNote = Boolean(state.notes[day.id] && state.notes[day.id].trim());
 
@@ -368,14 +568,16 @@
       btn.type = 'button';
       btn.className = 'day-tile' +
         (paid ? ' is-paid' : '') +
+        (partial ? ' is-partial' : '') +
         (isToday ? ' is-today' : '') +
         (hasNote ? ' has-note' : '') +
         (day.isReview ? ' is-review-tile' : '');
 
       const titleDesc = day.isReview
         ? day.reviewLabel
-        : `Páginas ${day.startPage} a ${day.endPage} (${day.pageCount} págs)`;
-      btn.title = `${day.id} · ${day.displayDate} (${day.weekday})${paid ? ' — PAGO ✓' : ' — Pendente'}\n${titleDesc}`;
+        : `Páginas ${day.startPage} a ${day.endPage} (${day.pageCount} págs)` +
+          (partial ? ` — Parou na pág. ${state.currentPage}` : '');
+      btn.title = `${day.id} · ${day.displayDate} (${day.weekday})${paid ? ' — PAGO ✓' : partial ? ' — Em andamento' : ' — Pendente'}\n${titleDesc}`;
       btn.innerHTML = `
         <span class="day-tile-id">${day.id}</span>
         <span class="day-tile-date">${day.displayDate}</span>
@@ -396,7 +598,6 @@
 
     if (ui.search.trim()) {
       const q = ui.search.trim().toLowerCase();
-      // Se o usuário digitar um número de página (ex: "45"), casar com o intervalo [startPage, endPage]
       const numeric = /^\d+$/.test(q) ? Number(q) : null;
       if (numeric !== null && !day.isReview && numeric >= day.startPage && numeric <= day.endPage) {
         return true;
@@ -493,12 +694,13 @@
 
       for (const day of weekVisibleDays) {
         const paid = isDayPaid(day.id);
+        const partial = isDayPartiallyRead(day);
         const isToday = day.date === todayISO;
         const noteText = (state.notes[day.id] || '').trim();
 
         const tr = document.createElement('tr');
         tr.id = `row-${day.id}`;
-        tr.className = (paid ? 'is-paid' : '') + (isToday ? ' is-today' : '');
+        tr.className = (paid ? 'is-paid' : '') + (partial ? ' is-in-progress' : '') + (isToday ? ' is-today' : '');
 
         const topicHtml = day.isReview
           ? `<div class="topic-text"><span class="pdf-range-main">${day.reviewLabel}</span></div>`
@@ -507,6 +709,8 @@
                <span class="pdf-range-sub">acumulado: ${day.cumulativePage}/${plan.totalPages} (${day.cumulativePct}%)</span>
                ${day.isHoliday ? `<span class="holiday-tag">${day.holidayLabel}</span>` : ''}
              </div>`;
+
+        const partialLeft = partial ? day.endPage - state.currentPage : 0;
 
         tr.innerHTML = `
           <td class="col-check">
@@ -536,6 +740,10 @@
               <div class="paid-stamp-row">
                 <span class="paid-pill">✓ DIA PAGO</span>
                 <span class="paid-time">${formatPaidTimestamp(state.paid[day.id])}</span>
+              </div>
+            ` : partial ? `
+              <div class="paid-stamp-row">
+                <span class="progress-pill">📖 PAROU NA PÁG. ${state.currentPage} (falta${partialLeft === 1 ? '' : 'm'} ${partialLeft} ${partialLeft === 1 ? 'pág' : 'págs'})</span>
               </div>
             ` : ''}
             ${noteText ? `<div class="note-preview">${escapeHtml(noteText)}</div>` : ''}
@@ -582,9 +790,12 @@
 
     const frag = document.createDocumentFragment();
     for (const week of plan.weeks) {
-      const donePages = week.days
-        .filter(d => !d.isReview && isDayPaid(d.id))
-        .reduce((acc, d) => acc + d.pageCount, 0);
+      const donePages = week.days.reduce((acc, d) => {
+        if (d.isReview) return acc;
+        if (isDayPaid(d.id)) return acc + d.pageCount;
+        if (isDayPartiallyRead(d)) return acc + (state.currentPage - d.startPage + 1);
+        return acc;
+      }, 0);
 
       const planned = week.totalPages;
       const pctOfWeek = planned > 0 ? Math.round((donePages / planned) * 100) : 0;
@@ -684,6 +895,49 @@
     const el = document.getElementById(id);
     el.classList.remove('is-open');
     el.setAttribute('aria-hidden', 'true');
+  }
+
+  // Modal: "Em qual página parei?"
+  function updateBookmarkPreview(rawValue) {
+    const box = document.getElementById('bookmarkPreviewBox');
+    const page = clampPage(rawValue);
+    const readingDays = plan.days.filter(d => !d.isReview);
+    const completed = readingDays.filter(d => page >= d.endPage);
+    const partial = readingDays.find(d => page >= d.startPage && page < d.endPage);
+    const pct = Math.round((page / plan.totalPages) * 100);
+    const pace = computePaceStatus(page, completed.length);
+
+    if (page === 0) {
+      box.innerHTML = 'Página <strong>0</strong>: todos os dias de leitura ficarão como <strong>pendentes</strong>.';
+      return;
+    }
+
+    const lastCompleted = completed[completed.length - 1];
+    let html = `<strong>Página ${page} de ${plan.totalPages} (${pct}%)</strong> · ${pace.badge}<br>`;
+
+    if (completed.length > 0) {
+      html += `• Marca automaticamente <strong>${completed.length} ${completed.length === 1 ? 'dia concluído' : 'dias concluídos'}</strong> (de <strong>D01</strong> até <strong>${lastCompleted.id} · ${lastCompleted.displayDate}</strong>).`;
+    } else {
+      html += '• Nenhum dia fechado por completo ainda.';
+    }
+
+    if (partial) {
+      const left = partial.endPage - page;
+      html += `<br>• Em <strong>${partial.id} (${partial.displayDate})</strong>, registra que você parou na pág. ${page} (faltam ${left} ${left === 1 ? 'pág' : 'págs'} até a pág. ${partial.endPage}).`;
+    }
+    box.innerHTML = html;
+  }
+
+  function openBookmarkModal() {
+    const input = document.getElementById('modalPageInput');
+    const cur = computePagesRead();
+    input.value = String(cur);
+    updateBookmarkPreview(cur);
+    openModal('bookmarkModal');
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 50);
   }
 
   function openNoteModal(dayId) {
@@ -858,6 +1112,7 @@
       app: 'Plano PDF 204 Páginas Contagem 302',
       exportedAt: new Date().toISOString(),
       mode: state.mode,
+      currentPage: state.currentPage,
       paid: state.paid,
       notes: state.notes
     };
@@ -881,10 +1136,14 @@
         }
         state = {
           mode: parsed.mode === 'with-review' ? 'with-review' : 'constant',
+          currentPage: clampPage(parsed.currentPage || 0),
           paid: parsed.paid || {},
           notes: parsed.notes || {}
         };
         plan = generatePdfPlan(PLAN_CONFIG.defaultTotalPages, state.mode);
+        if (state.currentPage === 0 && Object.keys(state.paid).length > 0) {
+          syncCurrentPageFromPaidDays();
+        }
         saveState();
         populateWeekFilter();
         renderAll();
@@ -899,14 +1158,15 @@
   function resetAllProgress() {
     const paidCount = Object.keys(state.paid).length;
     const notesCount = Object.keys(state.notes).length;
-    if (paidCount === 0 && notesCount === 0) {
+    if (paidCount === 0 && notesCount === 0 && state.currentPage === 0) {
       showToast('Não há marcações para zerar.');
       return;
     }
     const ok = window.confirm(
-      `Tem certeza que deseja apagar ${paidCount} dia(s) pago(s) e ${notesCount} anotação(ões)? Essa ação não pode ser desfeita.`
+      `Tem certeza que deseja apagar ${paidCount} dia(s) pago(s), a página salva (${state.currentPage}) e ${notesCount} anotação(ões)? Essa ação não pode ser desfeita.`
     );
     if (!ok) return;
+    state.currentPage = 0;
     state.paid = {};
     state.notes = {};
     saveState();
@@ -925,6 +1185,33 @@
       } else if (action === 'note') {
         openNoteModal(id);
       }
+    });
+
+    // Barra inline "Onde parei no PDF"
+    document.getElementById('inlineBookmarkForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('inlinePageInput').value;
+      applyStoppedPage(val);
+    });
+
+    // Modal "Em qual página parei?"
+    document.getElementById('btnOpenBookmark').addEventListener('click', openBookmarkModal);
+    document.getElementById('modalPageInput').addEventListener('input', (e) => {
+      updateBookmarkPreview(e.target.value);
+    });
+    document.querySelectorAll('[data-bump]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById('modalPageInput');
+        const nextVal = clampPage((parseInt(input.value, 10) || 0) + Number(btn.dataset.bump));
+        input.value = String(nextVal);
+        updateBookmarkPreview(nextVal);
+      });
+    });
+    document.getElementById('modalBookmarkForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('modalPageInput').value;
+      applyStoppedPage(val);
+      closeModal('bookmarkModal');
     });
 
     // Estratégia
@@ -1004,7 +1291,7 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        ['timerModal', 'noteModal', 'notebookModal'].forEach(closeModal);
+        ['bookmarkModal', 'timerModal', 'noteModal', 'notebookModal'].forEach(closeModal);
       }
     });
 

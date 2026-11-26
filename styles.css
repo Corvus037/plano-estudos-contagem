@@ -480,6 +480,195 @@ strong {
   background: rgba(255, 255, 255, 0.18);
 }
 
+/* Bookmark ("Onde parei no PDF") Bar */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.bookmark-bar {
+  margin-top: 16px;
+  padding: 16px 20px;
+  background: var(--accent-soft);
+  border: 1px solid #BFDBFE;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.bookmark-left {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.bookmark-status-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bookmark-desc {
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.pace-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: var(--accent-text);
+  border: 1px solid #BFDBFE;
+  white-space: nowrap;
+}
+
+.pace-badge.is-ahead {
+  background: #D1FAE5;
+  color: var(--paid-dark);
+  border-color: var(--paid-border);
+}
+
+.pace-badge.is-ontrack {
+  background: #ECFDF5;
+  color: var(--paid-dark);
+  border-color: var(--paid-border);
+}
+
+.pace-badge.is-behind {
+  background: #FEF3C7;
+  color: #92400E;
+  border-color: #FCD34D;
+}
+
+.bookmark-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.page-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  background: #FFFFFF;
+  border: 1px solid #93C5FD;
+  border-radius: var(--radius-sm);
+  padding: 0 10px;
+  height: 38px;
+  gap: 6px;
+}
+
+.page-input-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+}
+
+.page-input-wrap input {
+  width: 62px;
+  border: none;
+  outline: none;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+  background: transparent;
+}
+
+.page-input-prefix,
+.page-input-suffix {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.78rem;
+  color: var(--mute);
+  user-select: none;
+}
+
+.page-input-lg {
+  height: 44px;
+  padding: 0 14px;
+}
+
+.page-input-lg input {
+  width: 76px;
+  font-size: 1.15rem;
+}
+
+.modal-page-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.quick-bump-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bookmark-preview-box {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--hair-light);
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  color: var(--ink2);
+  line-height: 1.5;
+}
+
+.bookmark-preview-box strong {
+  color: var(--ink);
+}
+
+/* Partial progress state for the day where user stopped midway */
+table.schedule-table tbody tr.is-in-progress {
+  background: #EFF6FF;
+}
+
+table.schedule-table tbody tr.is-in-progress:hover {
+  background: #DBEAFE;
+}
+
+.progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent-text);
+  background: #DBEAFE;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.day-tile.is-partial {
+  background: #EFF6FF;
+  border-color: var(--accent);
+}
+
 /* Strategy Selector Bar */
 .strategy-bar {
   margin-top: 16px;
