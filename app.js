@@ -1,29 +1,29 @@
-// Aplicação Interativa do Plano de Estudos (62 Dias · Contagem/MG · Cargo 302)
+// Aplicação Interativa do Plano do PDF (204 Páginas · 26/11/2026 a 23/01/2027 · Contagem/MG Cargo 302)
 
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'plano_estudos_contagem_302_v1';
+  const STORAGE_KEY = 'plano_pdf_204_contagem_v2';
 
   // Estado persistente
   let state = loadState();
+  let plan = generatePdfPlan(PLAN_CONFIG.defaultTotalPages, state.mode);
 
-  // Estado de interface (filtros / modais)
+  // Estado de interface
   const ui = {
     search: '',
-    status: 'all',      // all | pending | paid
-    discipline: 'all',  // all | esp | por | rlm | inf | cgm | sim
-    phase: 'all',       // all | 1 | 2
+    status: 'all', // all | pending | paid
+    week: 'all',   // all | 1..9
     collapsedWeeks: new Set(),
     editingNoteDayId: null,
     timerTargetDayId: null
   };
 
-  // Estado do cronômetro 35 / 20 / 5
+  // Cronômetro 35 · 20 · 5
   const TIMER_STAGES = [
-    { label: 'Estudo ativo', minutes: 35, desc: 'Etapa 1: Lei seca grifada, leitura direta do resumo ou teoria objetiva.' },
-    { label: 'Questões IBGP', minutes: 20, desc: 'Etapa 2: Resolva 10 a 15 questões do tópico estudado (ou crie itens Certo/Errado).' },
-    { label: 'Caderno de Erros', minutes: 5, desc: 'Etapa 3: Anote em 2 ou 3 linhas apenas os erros, prazos e conceitos críticos.' }
+    { label: 'Leitura do PDF', minutes: 35, desc: 'Etapa 1: Leitura ativa das páginas do dia grifando prazos, exceções e conceitos-chave.' },
+    { label: 'Questões / Revisão', minutes: 20, desc: 'Etapa 2: Resolva questões IBGP do assunto lido ou teste sua memória com perguntas rápidas.' },
+    { label: 'Anotações', minutes: 5, desc: 'Etapa 3: Anote no botão + Nota o capítulo lido e qualquer ponto que precisa revisar.' }
   ];
 
   const timer = {
@@ -33,13 +33,13 @@
     intervalId: null
   };
 
-  // Carregar e salvar no localStorage
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         return {
+          mode: parsed.mode === 'with-review' ? 'with-review' : 'constant',
           paid: parsed.paid && typeof parsed.paid === 'object' ? parsed.paid : {},
           notes: parsed.notes && typeof parsed.notes === 'object' ? parsed.notes : {}
         };
@@ -47,7 +47,7 @@
     } catch (e) {
       console.warn('Erro ao ler localStorage:', e);
     }
-    return { paid: {}, notes: {} };
+    return { mode: 'constant', paid: {}, notes: {} };
   }
 
   function saveState() {
@@ -58,7 +58,6 @@
     }
   }
 
-  // Helpers de data
   function getLocalTodayISO() {
     const now = new Date();
     const y = now.getFullYear();
@@ -84,7 +83,7 @@
   function getDaysUntilExam() {
     const todayStr = getLocalTodayISO();
     const today = new Date(`${todayStr}T00:00:00`);
-    const exam = new Date(`${EXAM_DATE}T00:00:00`);
+    const exam = new Date(`${PLAN_CONFIG.examDate}T00:00:00`);
     return Math.ceil((exam - today) / (1000 * 60 * 60 * 24));
   }
 
@@ -92,19 +91,22 @@
     return Boolean(state.paid[dayId]);
   }
 
-  function stripHtml(html) {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = html;
-    return tmp.textContent || tmp.innerText || '';
+  function computePagesRead() {
+    let sum = 0;
+    for (const day of plan.days) {
+      if (isDayPaid(day.id) && !day.isReview) {
+        sum += day.pageCount;
+      }
+    }
+    return sum;
   }
 
-  // Cálculo de sequência (maior bloco contínuo até o último dia pago no plano)
   function computeStreak() {
     let currentRun = 0;
     let bestRun = 0;
     let lastPaidRun = 0;
 
-    for (const day of STUDY_DAYS) {
+    for (const day of plan.days) {
       if (isDayPaid(day.id)) {
         currentRun += 1;
         if (currentRun > bestRun) bestRun = currentRun;
@@ -116,21 +118,35 @@
     return { current: lastPaidRun, best: bestRun };
   }
 
-  // Selecionar o dia em destaque (Hoje se existir e não pago, senão próximo pendente, senão D62)
   function getFocusDay() {
     const todayISO = getLocalTodayISO();
-    const todayEntry = STUDY_DAYS.find(d => d.date === todayISO);
+    const todayEntry = plan.days.find(d => d.date === todayISO);
     if (todayEntry && !isDayPaid(todayEntry.id)) {
       return { day: todayEntry, mode: 'today' };
     }
-    const firstPending = STUDY_DAYS.find(d => !isDayPaid(d.id));
+    const firstPending = plan.days.find(d => !isDayPaid(d.id));
     if (firstPending) {
       return {
         day: firstPending,
         mode: todayEntry && isDayPaid(todayEntry.id) ? 'today-done-next' : 'next'
       };
     }
-    return { day: STUDY_DAYS[STUDY_DAYS.length - 1], mode: 'all-done' };
+    return { day: plan.days[plan.days.length - 1], mode: 'all-done' };
+  }
+
+  function formatDayTargetText(day) {
+    if (day.isReview) {
+      return day.reviewLabel;
+    }
+    if (day.pageCount === 1) {
+      return `Ler Página ${day.startPage} (1 página)`;
+    }
+    return `Ler Páginas ${day.startPage} a ${day.endPage} (${day.pageCount} páginas)`;
+  }
+
+  function formatDayShortMeta(day) {
+    if (day.isReview) return 'Revisão';
+    return day.pageCount === 1 ? '1 página' : `${day.pageCount} páginas`;
   }
 
   // Toast
@@ -145,70 +161,118 @@
     }, 2800);
   }
 
-  // Ação principal: marcar ou desmarcar dia como pago
   function toggleDayPaid(dayId) {
-    const day = STUDY_DAYS.find(d => d.id === dayId);
+    const day = plan.days.find(d => d.id === dayId);
     if (!day) return;
+
+    const tag = day.isReview
+      ? `${day.id} (${day.displayDate} · Revisão)`
+      : `${day.id} (${day.displayDate} · Págs. ${day.startPage}–${day.endPage})`;
 
     if (state.paid[dayId]) {
       delete state.paid[dayId];
       saveState();
       renderAll();
-      showToast(`${day.id} (${day.displayDate} · ${day.discLabel}) voltou para pendente.`);
+      showToast(`${tag} voltou para pendente.`);
     } else {
       state.paid[dayId] = new Date().toISOString();
       saveState();
       renderAll();
-      showToast(`✓ ${day.id} (${day.displayDate} · ${day.discLabel}) tá pago!`, true);
+      showToast(`✓ ${tag} tá pago!`, true);
     }
   }
 
-  // Renderização geral
+  function switchPlanMode(newMode) {
+    if (newMode !== 'constant' && newMode !== 'with-review') return;
+    if (state.mode === newMode) return;
+    state.mode = newMode;
+    plan = generatePdfPlan(PLAN_CONFIG.defaultTotalPages, state.mode);
+    saveState();
+    populateWeekFilter();
+    renderAll();
+    showToast(
+      newMode === 'with-review'
+        ? 'Modo alterado: PDF termina em 18/01 + 5 dias de revisão final.'
+        : 'Modo alterado: ritmo constante de 3 a 4 páginas/dia até 23/01.',
+      true
+    );
+  }
+
+  function populateWeekFilter() {
+    const sel = document.getElementById('weekFilter');
+    const prev = ui.week;
+    sel.innerHTML = '<option value="all">Todas as semanas</option>' +
+      plan.weeks.map(w => {
+        const rangeTxt = w.startPage ? ` · Págs. ${w.startPage}–${w.endPage}` : ' · Revisão';
+        return `<option value="${w.id}">Semana ${w.id} (${w.firstDate.split(' ')[0]}–${w.lastDate.split(' ')[0]})${rangeTxt}</option>`;
+      }).join('');
+    sel.value = prev;
+  }
+
   function renderAll() {
     renderHeaderAndKPIs();
     renderFocusCard();
+    renderStrategyBar();
     renderHeatmap();
     renderSchedule();
-    renderDisciplineChart();
+    renderWeeklyChart();
     renderLawsTable();
   }
 
   function renderHeaderAndKPIs() {
-    const total = STUDY_DAYS.length;
-    const paidCount = STUDY_DAYS.filter(d => isDayPaid(d.id)).length;
-    const pct = Math.round((paidCount / total) * 100);
-    const remaining = total - paidCount;
+    const totalPages = plan.totalPages;
+    const totalDays = plan.totalDays;
+    const pagesRead = computePagesRead();
+    const pagesPct = Math.round((pagesRead / totalPages) * 100);
+    const remainingPages = Math.max(0, totalPages - pagesRead);
+
+    const paidDaysCount = plan.days.filter(d => isDayPaid(d.id)).length;
+    const remainingReadingDays = plan.days.filter(d => !d.isReview && !isDayPaid(d.id)).length;
 
     // Topbar
-    document.getElementById('topbarBarFill').style.width = `${pct}%`;
-    document.getElementById('topbarPct').textContent = `${paidCount}/${total} (${pct}%)`;
+    document.getElementById('topbarBarFill').style.width = `${pagesPct}%`;
+    document.getElementById('topbarPct').textContent = `${pagesRead}/${totalPages} págs (${pagesPct}%)`;
 
     // Notes badge
     const notesCount = Object.values(state.notes).filter(v => v && v.trim().length > 0).length;
     document.getElementById('notesCountBadge').textContent = notesCount;
 
-    // Hero numeral
-    document.getElementById('heroPaidCount').innerHTML = `${paidCount}<span>/${total} h</span>`;
-    document.getElementById('heroPaidSub').textContent =
-      paidCount === 0
-        ? '62 sessões diárias (8 semanas cheias + 6 dias de reta final) cobrindo 100% do edital vigente.'
-        : paidCount === total
-          ? 'Parabéns! Você concluiu 100% das 62 horas do plano. Rumo à aprovação!'
-          : `Você já pagou ${paidCount} de 62 horas (${pct}%). Faltam ${remaining} sessões para fechar o edital.`;
+    // Hero
+    document.getElementById('heroPagesCount').innerHTML = `${pagesRead}<span>/${totalPages} págs</span>`;
+    if (pagesRead === 0) {
+      const avg = (totalPages / plan.readingDays).toFixed(1).replace('.', ',');
+      document.getElementById('heroPagesSub').textContent =
+        `Média de ${avg} páginas por dia (alternando entre 3 e 4 páginas/dia) em ${plan.readingDays} dias de leitura para fechar 100% do PDF.`;
+    } else if (remainingPages === 0) {
+      document.getElementById('heroPagesSub').textContent =
+        'Parabéns! Você leu todas as 204 páginas do PDF! Agora é foco total em revisão e confiança para a prova.';
+    } else {
+      document.getElementById('heroPagesSub').textContent =
+        `Você já leu ${pagesRead} de ${totalPages} páginas (${pagesPct}%). Faltam ${remainingPages} páginas para fechar o PDF.`;
+    }
 
     // KPIs
-    document.getElementById('kpiPaid').textContent = `${paidCount} / ${total}`;
-    document.getElementById('kpiPaidPct').textContent = `${pct}% do edital cumprido`;
+    document.getElementById('kpiPages').textContent = `${pagesRead} / ${totalPages}`;
+    document.getElementById('kpiPagesPct').textContent = `${pagesPct}% do PDF concluído`;
 
     const streak = computeStreak();
-    document.getElementById('kpiStreak').textContent =
-      streak.current === 1 ? '1 dia' : `${streak.current} dias`;
+    document.getElementById('kpiPaidDays').textContent = `${paidDaysCount} / ${totalDays}`;
     document.getElementById('kpiStreakSub').textContent =
       streak.best > 0
-        ? `Melhor sequência: ${streak.best} ${streak.best === 1 ? 'dia seguido' : 'dias seguidos'}`
-        : 'Marque o D01 para iniciar';
+        ? `Sequência: ${streak.current} ${streak.current === 1 ? 'dia' : 'dias'} (melhor: ${streak.best})`
+        : 'Marque o D01 (26/11) para iniciar';
 
-    document.getElementById('kpiRemaining').textContent = `${remaining} h`;
+    document.getElementById('kpiRemainingPages').textContent = `${remainingPages} págs`;
+    if (remainingPages === 0) {
+      document.getElementById('kpiRequiredPace').textContent = 'PDF 100% finalizado! ✓';
+    } else if (remainingReadingDays > 0) {
+      const pace = (remainingPages / remainingReadingDays).toFixed(1).replace('.', ',');
+      const endLabel = state.mode === 'with-review' ? '18/01' : '23/01';
+      document.getElementById('kpiRequiredPace').textContent =
+        `Ritmo necessário: ${pace} págs/dia até ${endLabel}`;
+    } else {
+      document.getElementById('kpiRequiredPace').textContent = 'Reta final de leitura';
+    }
 
     const daysLeft = getDaysUntilExam();
     const countdownEl = document.getElementById('kpiCountdown');
@@ -225,7 +289,7 @@
     const card = document.getElementById('focusCard');
     const eyebrow = document.getElementById('focusEyebrow');
     const dayTag = document.getElementById('focusDayTag');
-    const discPill = document.getElementById('focusDiscPill');
+    const countPill = document.getElementById('focusCountPill');
     const topic = document.getElementById('focusTopic');
     const btnPaid = document.getElementById('btnFocusTogglePaid');
     const btnTimer = document.getElementById('btnFocusTimer');
@@ -239,9 +303,9 @@
 
     if (mode === 'all-done') {
       eyebrow.textContent = 'Plano 100% Concluído';
-      dayTag.textContent = '62 / 62 dias pagos';
-      discPill.textContent = 'Edital Fechado';
-      topic.innerHTML = '<strong>Excelente trabalho!</strong> Todos os 62 dias de estudo foram pagos. Use o Caderno de Erros para revisões leves até o dia da prova.';
+      dayTag.textContent = `204 / 204 páginas · ${plan.totalDays}/${plan.totalDays} dias pagos`;
+      countPill.textContent = 'PDF Fechado ✓';
+      topic.innerHTML = '<strong>Excelente trabalho!</strong> Você fechou todas as 204 páginas do PDF no prazo. Use o Caderno de Notas para revisar os pontos-chave até a prova.';
       btnPaid.style.display = 'none';
       btnTimer.style.display = 'none';
       btnJump.textContent = 'Ver cronograma ↓';
@@ -258,12 +322,17 @@
     } else if (mode === 'today-done-next') {
       eyebrow.textContent = 'Hoje tá pago! Próxima meta';
     } else {
-      eyebrow.textContent = 'Próxima Sessão Pendente';
+      eyebrow.textContent = 'Próximo Dia Pendente';
     }
 
     dayTag.textContent = `${day.id} · ${day.displayDate} ${day.weekday}`;
-    discPill.textContent = day.discLabel;
-    topic.innerHTML = day.html;
+    countPill.textContent = formatDayShortMeta(day);
+
+    if (day.isReview) {
+      topic.innerHTML = `<strong>${day.reviewLabel}</strong>`;
+    } else {
+      topic.innerHTML = `<strong>Páginas ${day.startPage} a ${day.endPage}</strong> do PDF (${day.pageCount} páginas) — ao concluir, você chega na página <strong>${day.cumulativePage} de ${plan.totalPages}</strong> (${day.cumulativePct}%).`;
+    }
 
     const paid = isDayPaid(day.id);
     btnPaid.textContent = paid ? '✓ Dia pago (desfazer)' : '✓ Marcar dia como pago';
@@ -272,28 +341,45 @@
     btnJump.onclick = () => jumpToDay(day.id);
   }
 
+  function renderStrategyBar() {
+    const desc = document.getElementById('strategyDesc');
+    if (state.mode === 'with-review') {
+      desc.textContent = 'Termina as 204 páginas em 18/01 (54 dias, maioria 4 págs/dia) e reserva 19/01 a 23/01 (5 dias) só para revisão geral.';
+    } else {
+      desc.textContent = 'Ritmo constante até a véspera da prova: 59 dias lendo 3 a 4 páginas/dia, fechando a página 204 em 23/01.';
+    }
+
+    document.querySelectorAll('.strategy-toggle .pill-btn').forEach(btn => {
+      btn.classList.toggle('is-active', btn.dataset.mode === state.mode);
+    });
+  }
+
   function renderHeatmap() {
     const grid = document.getElementById('heatmapGrid');
     const todayISO = getLocalTodayISO();
     const frag = document.createDocumentFragment();
 
-    for (const day of STUDY_DAYS) {
+    for (const day of plan.days) {
       const paid = isDayPaid(day.id);
       const isToday = day.date === todayISO;
       const hasNote = Boolean(state.notes[day.id] && state.notes[day.id].trim());
-      const discInfo = DISCIPLINES[day.disc];
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'day-tile' +
         (paid ? ' is-paid' : '') +
         (isToday ? ' is-today' : '') +
-        (hasNote ? ' has-note' : '');
-      btn.title = `${day.id} · ${day.displayDate} (${day.weekday}) · ${day.discLabel}${paid ? ' — PAGO ✓' : ' — Pendente'}\n${stripHtml(day.html)}`;
+        (hasNote ? ' has-note' : '') +
+        (day.isReview ? ' is-review-tile' : '');
+
+      const titleDesc = day.isReview
+        ? day.reviewLabel
+        : `Páginas ${day.startPage} a ${day.endPage} (${day.pageCount} págs)`;
+      btn.title = `${day.id} · ${day.displayDate} (${day.weekday})${paid ? ' — PAGO ✓' : ' — Pendente'}\n${titleDesc}`;
       btn.innerHTML = `
         <span class="day-tile-id">${day.id}</span>
         <span class="day-tile-date">${day.displayDate}</span>
-        <span class="day-tile-bar" style="background:${discInfo.color};"></span>
+        <span class="day-tile-pages">${day.isReview ? 'REV' : day.pageCount + 'p'}</span>
       `;
       btn.addEventListener('click', () => jumpToDay(day.id));
       frag.appendChild(btn);
@@ -306,12 +392,16 @@
   function matchesFilters(day) {
     if (ui.status === 'paid' && !isDayPaid(day.id)) return false;
     if (ui.status === 'pending' && isDayPaid(day.id)) return false;
-    if (ui.discipline !== 'all' && day.disc !== ui.discipline) return false;
-    if (ui.phase !== 'all' && String(day.phase) !== ui.phase) return false;
+    if (ui.week !== 'all' && String(day.week) !== ui.week) return false;
 
     if (ui.search.trim()) {
       const q = ui.search.trim().toLowerCase();
-      const hay = `${day.id} ${day.displayDate} ${day.weekday} ${day.discLabel} ${stripHtml(day.html)} ${state.notes[day.id] || ''}`.toLowerCase();
+      // Se o usuário digitar um número de página (ex: "45"), casar com o intervalo [startPage, endPage]
+      const numeric = /^\d+$/.test(q) ? Number(q) : null;
+      if (numeric !== null && !day.isReview && numeric >= day.startPage && numeric <= day.endPage) {
+        return true;
+      }
+      const hay = `${day.id} ${day.displayDate} ${day.weekday} ${formatDayTargetText(day)} ${day.holidayLabel} ${state.notes[day.id] || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -320,7 +410,7 @@
   function renderSchedule() {
     const container = document.getElementById('scheduleContainer');
     const todayISO = getLocalTodayISO();
-    const filteredDays = STUDY_DAYS.filter(matchesFilters);
+    const filteredDays = plan.days.filter(matchesFilters);
 
     document.getElementById('filterCount').textContent =
       filteredDays.length === 1 ? '1 dia exibido' : `${filteredDays.length} dias exibidos`;
@@ -329,7 +419,7 @@
       container.innerHTML = `
         <div class="empty-state">
           <p><strong>Nenhum dia encontrado com os filtros atuais.</strong></p>
-          <p style="margin-top:6px;">Tente limpar a busca ou mudar o filtro de status/matéria.</p>
+          <p style="margin-top:6px;">Tente limpar a busca ou mudar o filtro de status/semana.</p>
           <button type="button" class="btn btn-sm" id="btnClearFilters" style="margin-top:12px;">Limpar filtros</button>
         </div>
       `;
@@ -337,208 +427,183 @@
       return;
     }
 
-    const phases = [
-      {
-        num: 1,
-        title: 'Fase 1 · Construção de base e legislação urbanística (Dias 1 a 35)',
-        subtitle: 'De 23/11/2026 a 27/12/2026'
-      },
-      {
-        num: 2,
-        title: 'Fase 2 · Prática de fiscalização, leis ambientais e reta final (Dias 36 a 62)',
-        subtitle: 'De 28/12/2026 a 23/01/2027'
-      }
-    ];
-
     const frag = document.createDocumentFragment();
 
-    for (const phase of phases) {
-      const phaseDaysVisible = filteredDays.filter(d => d.phase === phase.num);
-      if (phaseDaysVisible.length === 0) continue;
+    for (const week of plan.weeks) {
+      const weekVisibleDays = filteredDays.filter(d => d.week === week.id);
+      if (weekVisibleDays.length === 0) continue;
 
-      const phaseDaysAll = STUDY_DAYS.filter(d => d.phase === phase.num);
-      const phasePaid = phaseDaysAll.filter(d => isDayPaid(d.id)).length;
+      const weekPaidDays = week.days.filter(d => isDayPaid(d.id)).length;
+      const weekPct = Math.round((weekPaidDays / week.dayCount) * 100);
+      const isCollapsed = ui.collapsedWeeks.has(week.id);
 
-      const phaseSection = document.createElement('div');
-      phaseSection.className = 'phase-block';
-      phaseSection.id = `fase${phase.num}`;
+      const weekCard = document.createElement('div');
+      weekCard.className = 'week-card' + (isCollapsed ? ' is-collapsed' : '');
+      weekCard.dataset.weekId = String(week.id);
 
-      phaseSection.innerHTML = `
-        <div class="phase-banner">
-          <div>
-            <h3>${phase.title}</h3>
-            <span style="font-size:0.84rem; color:var(--mute);">${phase.subtitle}</span>
+      const weekPagesBadge = week.startPage
+        ? `<span class="week-pages-meta">Págs. ${week.startPage}–${week.endPage} (${week.totalPages} págs)</span>`
+        : '<span class="week-pages-meta">Revisão Final</span>';
+
+      const header = document.createElement('div');
+      header.className = 'week-header';
+      header.innerHTML = `
+        <div class="week-header-left">
+          <span class="week-chevron" aria-hidden="true">▼</span>
+          <span class="week-title">${week.title}</span>
+          ${weekPagesBadge}
+        </div>
+        <div class="week-header-right">
+          <div class="week-mini-bar">
+            <div class="week-mini-fill" style="width:${weekPct}%;"></div>
           </div>
-          <span class="phase-stat">${phasePaid} / ${phaseDaysAll.length} dias pagos</span>
+          <span class="week-progress-text ${weekPaidDays === week.dayCount ? 'is-complete' : ''}">
+            ${weekPaidDays}/${week.dayCount} pagos
+          </span>
         </div>
       `;
+      header.addEventListener('click', () => {
+        if (ui.collapsedWeeks.has(week.id)) {
+          ui.collapsedWeeks.delete(week.id);
+        } else {
+          ui.collapsedWeeks.add(week.id);
+        }
+        weekCard.classList.toggle('is-collapsed');
+      });
 
-      const phaseWeeks = WEEKS_DATA.filter(w => w.phase === phase.num);
-      for (const week of phaseWeeks) {
-        const weekVisibleDays = phaseDaysVisible.filter(d => d.week === week.id);
-        if (weekVisibleDays.length === 0) continue;
+      const body = document.createElement('div');
+      body.className = 'week-body table-wrap';
 
-        const weekAllDays = STUDY_DAYS.filter(d => d.week === week.id);
-        const weekPaid = weekAllDays.filter(d => isDayPaid(d.id)).length;
-        const weekPct = Math.round((weekPaid / weekAllDays.length) * 100);
-        const isCollapsed = ui.collapsedWeeks.has(week.id);
+      const table = document.createElement('table');
+      table.className = 'schedule-table';
+      table.innerHTML = `
+        <thead>
+          <tr>
+            <th class="col-check">Pago</th>
+            <th>Dia / Data</th>
+            <th>Meta</th>
+            <th>Páginas do PDF para ler no dia</th>
+            <th style="text-align:right;">Ações</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      `;
 
-        const weekCard = document.createElement('div');
-        weekCard.className = 'week-card' + (isCollapsed ? ' is-collapsed' : '');
-        weekCard.dataset.weekId = String(week.id);
+      const tbody = table.querySelector('tbody');
 
-        const header = document.createElement('div');
-        header.className = 'week-header';
-        header.innerHTML = `
-          <div class="week-header-left">
-            <span class="week-chevron" aria-hidden="true">▼</span>
-            <span class="week-title">${week.title}</span>
-          </div>
-          <div class="week-header-right">
-            <div class="week-mini-bar">
-              <div class="week-mini-fill" style="width:${weekPct}%;"></div>
-            </div>
-            <span class="week-progress-text ${weekPaid === weekAllDays.length ? 'is-complete' : ''}">
-              ${weekPaid}/${weekAllDays.length} pagos
-            </span>
-          </div>
-        `;
-        header.addEventListener('click', () => {
-          if (ui.collapsedWeeks.has(week.id)) {
-            ui.collapsedWeeks.delete(week.id);
-          } else {
-            ui.collapsedWeeks.add(week.id);
-          }
-          weekCard.classList.toggle('is-collapsed');
-        });
+      for (const day of weekVisibleDays) {
+        const paid = isDayPaid(day.id);
+        const isToday = day.date === todayISO;
+        const noteText = (state.notes[day.id] || '').trim();
 
-        const body = document.createElement('div');
-        body.className = 'week-body table-wrap';
+        const tr = document.createElement('tr');
+        tr.id = `row-${day.id}`;
+        tr.className = (paid ? 'is-paid' : '') + (isToday ? ' is-today' : '');
 
-        const table = document.createElement('table');
-        table.className = 'schedule-table';
-        table.innerHTML = `
-          <thead>
-            <tr>
-              <th class="col-check">Pago</th>
-              <th>Dia / Data</th>
-              <th>Matéria</th>
-              <th>Meta exata da sessão (1 hora)</th>
-              <th style="text-align:right;">Ações</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        `;
+        const topicHtml = day.isReview
+          ? `<div class="topic-text"><span class="pdf-range-main">${day.reviewLabel}</span></div>`
+          : `<div class="topic-text">
+               <span class="pdf-range-main">Páginas ${day.startPage} a ${day.endPage}</span>
+               <span class="pdf-range-sub">acumulado: ${day.cumulativePage}/${plan.totalPages} (${day.cumulativePct}%)</span>
+               ${day.isHoliday ? `<span class="holiday-tag">${day.holidayLabel}</span>` : ''}
+             </div>`;
 
-        const tbody = table.querySelector('tbody');
-
-        for (const day of weekVisibleDays) {
-          const paid = isDayPaid(day.id);
-          const isToday = day.date === todayISO;
-          const noteText = (state.notes[day.id] || '').trim();
-
-          const tr = document.createElement('tr');
-          tr.id = `row-${day.id}`;
-          tr.className = (paid ? 'is-paid' : '') + (isToday ? ' is-today' : '');
-
-          tr.innerHTML = `
-            <td class="col-check">
+        tr.innerHTML = `
+          <td class="col-check">
+            <button
+              type="button"
+              class="check-btn ${paid ? 'is-checked' : ''}"
+              aria-label="${paid ? 'Desmarcar' : 'Marcar'} ${day.id} como pago"
+              aria-pressed="${paid}"
+              data-action="toggle"
+              data-id="${day.id}"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 10.5 8 14.5 16 6"></polyline>
+              </svg>
+            </button>
+          </td>
+          <td class="col-day">
+            ${day.id} · ${day.displayDate} ${day.weekday}
+            ${isToday ? '<span class="today-badge">Hoje</span>' : ''}
+          </td>
+          <td class="col-disc">
+            <span class="pages-pill ${day.isReview ? 'is-review' : ''}">${formatDayShortMeta(day)}</span>
+          </td>
+          <td class="col-topic">
+            ${topicHtml}
+            ${paid ? `
+              <div class="paid-stamp-row">
+                <span class="paid-pill">✓ DIA PAGO</span>
+                <span class="paid-time">${formatPaidTimestamp(state.paid[day.id])}</span>
+              </div>
+            ` : ''}
+            ${noteText ? `<div class="note-preview">${escapeHtml(noteText)}</div>` : ''}
+          </td>
+          <td class="col-actions">
+            <div class="row-actions-wrap">
               <button
                 type="button"
-                class="check-btn ${paid ? 'is-checked' : ''}"
-                aria-label="${paid ? 'Desmarcar' : 'Marcar'} ${day.id} como pago"
-                aria-pressed="${paid}"
+                class="btn btn-sm ${paid ? 'btn-paid-outline' : 'btn-paid'}"
                 data-action="toggle"
                 data-id="${day.id}"
               >
-                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="4 10.5 8 14.5 16 6"></polyline>
-                </svg>
+                ${paid ? '✓ Pago' : 'Marcar pago'}
               </button>
-            </td>
-            <td class="col-day">
-              ${day.id} · ${day.displayDate} ${day.weekday}
-              ${isToday ? '<span class="today-badge">Hoje</span>' : ''}
-            </td>
-            <td class="col-disc">
-              <span class="disc-badge ${day.disc}">${day.discLabel}</span>
-            </td>
-            <td class="col-topic">
-              <div class="topic-text">${day.html}</div>
-              ${paid ? `
-                <div class="paid-stamp-row">
-                  <span class="paid-pill">✓ DIA PAGO</span>
-                  <span class="paid-time">${formatPaidTimestamp(state.paid[day.id])}</span>
-                </div>
-              ` : ''}
-              ${noteText ? `<div class="note-preview">${escapeHtml(noteText)}</div>` : ''}
-            </td>
-            <td class="col-actions">
-              <div class="row-actions-wrap">
-                <button
-                  type="button"
-                  class="btn btn-sm ${paid ? 'btn-paid-outline' : 'btn-paid'}"
-                  data-action="toggle"
-                  data-id="${day.id}"
-                >
-                  ${paid ? '✓ Pago' : 'Marcar pago'}
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-sm ${noteText ? '' : 'btn-ghost'}"
-                  data-action="note"
-                  data-id="${day.id}"
-                  title="Anotar no Caderno de Erros"
-                >
-                  ${noteText ? '📝 Nota' : '+ Nota'}
-                </button>
-              </div>
-            </td>
-          `;
+              <button
+                type="button"
+                class="btn btn-sm ${noteText ? '' : 'btn-ghost'}"
+                data-action="note"
+                data-id="${day.id}"
+                title="Anotar assunto lido ou erros"
+              >
+                ${noteText ? '📝 Nota' : '+ Nota'}
+              </button>
+            </div>
+          </td>
+        `;
 
-          tbody.appendChild(tr);
-        }
-
-        body.appendChild(table);
-        weekCard.appendChild(header);
-        weekCard.appendChild(body);
-        phaseSection.appendChild(weekCard);
+        tbody.appendChild(tr);
       }
 
-      frag.appendChild(phaseSection);
+      body.appendChild(table);
+      weekCard.appendChild(header);
+      weekCard.appendChild(body);
+      frag.appendChild(weekCard);
     }
 
     container.innerHTML = '';
     container.appendChild(frag);
   }
 
-  function renderDisciplineChart() {
-    const container = document.getElementById('disciplineChart');
-    const maxPlanned = 28; // Conhecimentos Específicos
-    const order = ['esp', 'por', 'rlm', 'inf', 'cgm', 'sim'];
+  function renderWeeklyChart() {
+    const container = document.getElementById('weeklyChart');
+    const maxWeekPages = Math.max(...plan.weeks.map(w => w.totalPages), 1);
 
     const frag = document.createDocumentFragment();
-    for (const key of order) {
-      const disc = DISCIPLINES[key];
-      const days = STUDY_DAYS.filter(d => d.disc === key);
-      const done = days.filter(d => isDayPaid(d.id)).length;
-      const pctOfDisc = Math.round((done / disc.planned) * 100);
-      const plannedWidthPct = (disc.planned / maxPlanned) * 100;
-      const doneWidthPct = (done / maxPlanned) * 100;
+    for (const week of plan.weeks) {
+      const donePages = week.days
+        .filter(d => !d.isReview && isDayPaid(d.id))
+        .reduce((acc, d) => acc + d.pageCount, 0);
+
+      const planned = week.totalPages;
+      const pctOfWeek = planned > 0 ? Math.round((donePages / planned) * 100) : 0;
+      const plannedWidthPct = planned > 0 ? (planned / maxWeekPages) * 100 : 12;
+      const doneWidthPct = planned > 0 ? (donePages / maxWeekPages) * 100 : 0;
 
       const row = document.createElement('div');
       row.className = 'disc-row';
       row.innerHTML = `
         <div>
-          <span class="disc-row-label">${disc.label}</span>
-          <span class="disc-row-pct">${pctOfDisc}% concluído</span>
+          <span class="disc-row-label">${week.shortTitle}</span>
+          <span class="disc-row-pct">${week.startPage ? `Págs. ${week.startPage}–${week.endPage} (${pctOfWeek}%)` : 'Revisão geral'}</span>
         </div>
-        <div class="disc-bar-track" title="${disc.label}: ${done} de ${disc.planned}h pagas">
-          <div class="disc-bar-planned" style="width:${plannedWidthPct}%; background:${disc.color};"></div>
-          <div class="disc-bar-done" style="width:${doneWidthPct}%; background:${disc.color};"></div>
+        <div class="disc-bar-track" title="${week.shortTitle}: ${donePages} de ${planned} páginas lidas">
+          <div class="disc-bar-planned" style="width:${plannedWidthPct}%; background:#1D4ED8;"></div>
+          <div class="disc-bar-done" style="width:${doneWidthPct}%; background:#059669;"></div>
         </div>
         <div class="disc-row-stat">
-          ${done}h <span>/ ${disc.planned}h</span>
+          ${planned > 0 ? `${donePages} <span>/ ${planned} págs</span>` : 'Revisão'}
         </div>
       `;
       frag.appendChild(row);
@@ -553,20 +618,11 @@
     const frag = document.createDocumentFragment();
 
     for (const law of LAWS_DATA) {
-      const doneCount = law.relatedDays.filter(id => isDayPaid(id)).length;
-      const totalCount = law.relatedDays.length;
-      const allDone = doneCount === totalCount;
-
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td>${law.sphere}</td>
         <td class="col-law">${law.diploma}</td>
         <td>${law.focus}</td>
-        <td>
-          <span class="law-progress-badge ${allDone ? 'is-done' : ''}">
-            ${allDone ? '✓ ' : ''}${doneCount}/${totalCount} sessões
-          </span>
-        </td>
       `;
       frag.appendChild(tr);
     }
@@ -575,9 +631,8 @@
     tbody.appendChild(frag);
   }
 
-  // Ir para um dia específico (limpa filtros se estiver oculto, expande semana e destaca)
   function jumpToDay(dayId) {
-    const day = STUDY_DAYS.find(d => d.id === dayId);
+    const day = plan.days.find(d => d.id === dayId);
     if (!day) return;
 
     if (!matchesFilters(day)) {
@@ -600,18 +655,15 @@
   function resetFilters() {
     ui.search = '';
     ui.status = 'all';
-    ui.discipline = 'all';
-    ui.phase = 'all';
+    ui.week = 'all';
     document.getElementById('searchInput').value = '';
-    document.getElementById('disciplineFilter').value = 'all';
-    document.getElementById('phaseFilter').value = 'all';
+    document.getElementById('weekFilter').value = 'all';
     document.querySelectorAll('#statusFilterGroup .pill-btn').forEach(b => {
       b.classList.toggle('is-active', b.dataset.status === 'all');
     });
     renderSchedule();
   }
 
-  // Escape HTML para anotações do usuário
   function escapeHtml(str) {
     return str
       .replace(/&/g, '&amp;')
@@ -634,13 +686,12 @@
     el.setAttribute('aria-hidden', 'true');
   }
 
-  // Modal de Nota por Dia
   function openNoteModal(dayId) {
-    const day = STUDY_DAYS.find(d => d.id === dayId);
+    const day = plan.days.find(d => d.id === dayId);
     if (!day) return;
     ui.editingNoteDayId = dayId;
-    document.getElementById('noteModalTitle').textContent = `Caderno de Erros · ${day.id} (${day.displayDate})`;
-    document.getElementById('noteModalSubtitle').innerHTML = `<strong>${day.discLabel}:</strong> ${day.html}`;
+    document.getElementById('noteModalTitle').textContent = `Anotação · ${day.id} (${day.displayDate})`;
+    document.getElementById('noteModalSubtitle').innerHTML = `<strong>${formatDayTargetText(day)}</strong>`;
     document.getElementById('noteTextarea').value = state.notes[dayId] || '';
     document.getElementById('btnDeleteNote').style.display = state.notes[dayId] ? '' : 'none';
     openModal('noteModal');
@@ -671,16 +722,15 @@
     showToast(`Anotação de ${ui.editingNoteDayId} apagada.`);
   }
 
-  // Modal do Caderno de Erros Consolidado
   function openNotebookModal() {
     const list = document.getElementById('notebookList');
-    const items = STUDY_DAYS.filter(d => state.notes[d.id] && state.notes[d.id].trim());
+    const items = plan.days.filter(d => state.notes[d.id] && state.notes[d.id].trim());
 
     if (items.length === 0) {
       list.innerHTML = `
         <div class="empty-state">
-          <p><strong>Seu Caderno de Erros ainda está vazio.</strong></p>
-          <p style="margin-top:6px;">Clique em <strong>+ Nota</strong> em qualquer dia do cronograma para registrar prazos, artigos e erros das questões IBGP.</p>
+          <p><strong>Seu Caderno de Notas ainda está vazio.</strong></p>
+          <p style="margin-top:6px;">Clique em <strong>+ Nota</strong> em qualquer dia para anotar o assunto daquelas páginas do PDF ou erros de questões.</p>
         </div>
       `;
     } else {
@@ -689,7 +739,9 @@
           <div class="notebook-item-head">
             <div>
               <strong class="mono">${day.id} · ${day.displayDate}</strong>
-              <span class="disc-badge ${day.disc}" style="margin-left:6px;">${day.discLabel}</span>
+              <span class="pages-pill ${day.isReview ? 'is-review' : ''}" style="margin-left:6px;">
+                ${day.isReview ? 'Revisão' : `Págs. ${day.startPage}–${day.endPage}`}
+              </span>
             </div>
             <button type="button" class="btn btn-sm" data-edit-note="${day.id}">Editar</button>
           </div>
@@ -781,7 +833,7 @@
         } else {
           stopTimerInterval();
           updateTimerUI();
-          showToast('🎉 Sessão de 1 hora concluída! Já pode marcar o dia como pago!', true);
+          showToast('🎉 Sessão concluída! Já pode marcar o dia como pago!', true);
         }
       }
     }, 1000);
@@ -789,12 +841,12 @@
 
   function openTimerModal(dayId) {
     const focus = dayId
-      ? STUDY_DAYS.find(d => d.id === dayId)
+      ? plan.days.find(d => d.id === dayId)
       : getFocusDay().day;
     if (focus) {
       ui.timerTargetDayId = focus.id;
       document.getElementById('timerContextDay').textContent =
-        `Sessão alvo: ${focus.id} · ${focus.displayDate} (${focus.weekday}) — ${focus.discLabel}`;
+        `Meta alvo: ${focus.id} · ${focus.displayDate} (${focus.weekday}) — ${formatDayTargetText(focus)}`;
     }
     updateTimerUI();
     openModal('timerModal');
@@ -803,8 +855,9 @@
   // ===== BACKUP EXPORT / IMPORT / RESET =====
   function exportBackup() {
     const payload = {
-      app: 'Plano de Estudos Contagem 302',
+      app: 'Plano PDF 204 Páginas Contagem 302',
       exportedAt: new Date().toISOString(),
+      mode: state.mode,
       paid: state.paid,
       notes: state.notes
     };
@@ -812,7 +865,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `backup-plano-contagem-${getLocalTodayISO()}.json`;
+    a.download = `backup-pdf-204-contagem-${getLocalTodayISO()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Backup exportado em JSON!', true);
@@ -827,10 +880,13 @@
           throw new Error('Formato inválido');
         }
         state = {
+          mode: parsed.mode === 'with-review' ? 'with-review' : 'constant',
           paid: parsed.paid || {},
           notes: parsed.notes || {}
         };
+        plan = generatePdfPlan(PLAN_CONFIG.defaultTotalPages, state.mode);
         saveState();
+        populateWeekFilter();
         renderAll();
         showToast('Backup importado com sucesso!', true);
       } catch {
@@ -848,10 +904,11 @@
       return;
     }
     const ok = window.confirm(
-      `Tem certeza que deseja apagar ${paidCount} dia(s) pago(s) e ${notesCount} anotação(ões)? Essa ação não pode ser desfeita (faça backup antes se precisar).`
+      `Tem certeza que deseja apagar ${paidCount} dia(s) pago(s) e ${notesCount} anotação(ões)? Essa ação não pode ser desfeita.`
     );
     if (!ok) return;
-    state = { paid: {}, notes: {} };
+    state.paid = {};
+    state.notes = {};
     saveState();
     renderAll();
     showToast('Todas as marcações foram zeradas.');
@@ -859,7 +916,6 @@
 
   // ===== EVENTOS =====
   function bindEvents() {
-    // Delegação no cronograma
     document.getElementById('scheduleContainer').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-action]');
       if (!btn) return;
@@ -869,6 +925,11 @@
       } else if (action === 'note') {
         openNoteModal(id);
       }
+    });
+
+    // Estratégia
+    document.querySelectorAll('.strategy-toggle .pill-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchPlanMode(btn.dataset.mode));
     });
 
     // Busca e filtros
@@ -887,13 +948,8 @@
       });
     });
 
-    document.getElementById('disciplineFilter').addEventListener('change', (e) => {
-      ui.discipline = e.target.value;
-      renderSchedule();
-    });
-
-    document.getElementById('phaseFilter').addEventListener('change', (e) => {
-      ui.phase = e.target.value;
+    document.getElementById('weekFilter').addEventListener('change', (e) => {
+      ui.week = e.target.value;
       renderSchedule();
     });
 
@@ -904,15 +960,15 @@
     });
 
     document.getElementById('btnCollapseAll').addEventListener('click', () => {
-      WEEKS_DATA.forEach(w => ui.collapsedWeeks.add(w.id));
+      plan.weeks.forEach(w => ui.collapsedWeeks.add(w.id));
       renderSchedule();
     });
 
-    // Topbar buttons
+    // Topbar
     document.getElementById('btnOpenTimer').addEventListener('click', () => openTimerModal());
     document.getElementById('btnOpenNotebook').addEventListener('click', openNotebookModal);
 
-    // Timer controls
+    // Timer
     document.querySelectorAll('.timer-stage-btn').forEach(btn => {
       btn.addEventListener('click', () => setTimerStage(Number(btn.dataset.stage)));
     });
@@ -933,11 +989,11 @@
       closeModal('timerModal');
     });
 
-    // Note modal
+    // Notas
     document.getElementById('btnSaveNote').addEventListener('click', saveCurrentNote);
     document.getElementById('btnDeleteNote').addEventListener('click', deleteCurrentNote);
 
-    // Fechar modais
+    // Modais
     document.querySelectorAll('[data-close-modal]').forEach(btn => {
       btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
     });
@@ -963,6 +1019,7 @@
   }
 
   // Inicialização
+  populateWeekFilter();
   bindEvents();
   renderAll();
 })();
